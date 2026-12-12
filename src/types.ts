@@ -106,7 +106,8 @@ export interface MyQuery extends DataQuery {
   statistic?: Statistic;
   // Overrides the default series legend ("Object - Counter [Instance]
   // (Entity)"), which reads every field there is and gets unwieldy fast.
-  // Supports {{object}}, {{counter}}, {{instance}}, {{entity}} macros; empty
+  // Supports {{object}}, {{counter}}, {{instance}}, {{entity}}, {{host}},
+  // {{path}} and {{period}} macros; empty
   // (including on a query saved before this field existed) keeps the
   // built-in default — see seriesLabel in pkg/scom/performance.go.
   legendFormat?: string;

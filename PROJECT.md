@@ -87,6 +87,7 @@ Newer query options (all unset = old behaviour): `statistic` (`average|min|max` 
   - The rollup walk (direction, subtype matching) hasn't been checked against a live Operational DB yet.
 - **Backward compatibility**: new `QueryModel` fields must make the zero value / unset mean the old behaviour, because saved dashboards don't have the field. Existing examples: `HealthMode` "" means both, `AlertSource` "" means operational, `LegendFormat` "" means the default label, `Statistic` "" means average, `AlertTimeFilter` "" means raised, `StateColors` false means uncolored.
 - **Perf series order** is by legend (then ids), so legends and Grafana's position-based colors don't shuffle between refreshes.
+- **Legend path** (`legendFormatFor`): each series entity's qualifier from the warehouse (`entityQualifierSQL` on `dbo.vManagedEntity`, the same rule as the instance picker). The default legend ends with it, "LogicalDisk - % Free Space [C:] (C:) on server01.example.test", except for entities without one (computers), and custom legends get it as `{{path}}`. `{{host}}` isn't enough: a database's host is its DB engine, whose display name has only the server's short name. This changed every hosted object's default legend on saved dashboards too (a deliberate choice over a per-query option).
 
 ## Caching and connections
 
