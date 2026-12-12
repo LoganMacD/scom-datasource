@@ -87,7 +87,7 @@ export function TimeWindowFields(props: Props) {
         <InlineField
           label="Extend"
           labelWidth={14}
-          tooltip="Draws each window or period edge to edge by repeating its own first and last sample at the window or split time, so adjacent periods meet instead of leaving a gap as wide as the data interval (a whole day with daily data). Values never cross into the next period, so Max, Min and Last are unchanged; Mean and Count include the repeated samples."
+          tooltip="Draws each window or period edge to edge by repeating its own first and last sample at the window or split time, so adjacent periods meet instead of leaving a gap as wide as the data interval (a whole day with daily data). Only that gap is closed: a sample more than one interval from the edge (a server that stopped reporting) keeps its gap. Values never cross into the next period, so Max, Min and Last are unchanged; Mean and Count include the repeated samples."
         >
           <InlineSwitch
             value={!!extendToEdges}

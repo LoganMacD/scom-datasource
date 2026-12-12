@@ -192,20 +192,39 @@ func splitPoints(points []perfPoint, periods []perfPeriod) [][]perfPoint {
 // borrows a value from the next period, so a period's Max, Min and Last stay
 // its own; Mean and Count gain the repeated samples. A dashboard edge is
 // never extended to, and a period with no samples stays empty.
-func extendToEdges(points []perfPoint, p perfPeriod) []perfPoint {
+//
+// It only closes the gap the data's own interval leaves, never a real hole:
+// the nearest sample has to be within one interval of the edge. bucket is
+// the grain's width (an hour, a day); 0 means raw, where the interval is the
+// spacing between the nearest sample and its neighbour (at least the nominal
+// raw interval). A server that stopped reporting before a cutover keeps its
+// gap.
+func extendToEdges(points []perfPoint, p perfPeriod, bucket time.Duration) []perfPoint {
 	if len(points) == 0 {
 		return points
 	}
+	limit := func(nearest, neighbour int) time.Duration {
+		if bucket > 0 {
+			return bucket
+		}
+		d := rawNominalSampleInterval
+		if neighbour >= 0 && neighbour < len(points) {
+			if gap := points[nearest].t.Sub(points[neighbour].t).Abs(); gap > d {
+				d = gap
+			}
+		}
+		return d
+	}
 	out := points
-	if p.StartSet && points[0].t.After(p.Start) {
-		out = append([]perfPoint{{t: p.Start, v: points[0].v}}, out...)
+	first, last := points[0], points[len(points)-1]
+	if p.StartSet && first.t.After(p.Start) && first.t.Sub(p.Start) <= limit(0, 1) {
+		out = append([]perfPoint{{t: p.Start, v: first.v}}, out...)
 	}
 	if p.EndSet {
-		last := out[len(out)-1]
 		// The end is exclusive, so the repeated sample sits just inside it; a
 		// millisecond is below anything a graph can show.
 		edge := p.End.Add(-time.Millisecond)
-		if last.t.Before(edge) {
+		if last.t.Before(edge) && p.End.Sub(last.t) <= limit(len(points)-1, len(points)-2) {
 			out = append(out, perfPoint{t: edge, v: last.v})
 		}
 	}

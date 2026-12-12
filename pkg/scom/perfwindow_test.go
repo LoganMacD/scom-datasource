@@ -160,7 +160,7 @@ func TestExtendToEdges(t *testing.T) {
 	c1, c2 := ts("2026-05-17T00:30:00Z"), ts("2026-06-01T00:30:00Z")
 	mid := perfPeriod{Start: c1, End: c2, StartSet: true, EndSet: true, EndIsExclusive: true}
 	points := []perfPoint{{t: ts("2026-05-18T00:00:00Z"), v: 5}, {t: ts("2026-05-30T00:00:00Z"), v: 9}}
-	out := extendToEdges(points, mid)
+	out := extendToEdges(points, mid, 30*24*time.Hour)
 	if len(out) != 4 || !out[0].t.Equal(c1) || out[0].v != 5 || !out[3].t.Equal(c2.Add(-time.Millisecond)) || out[3].v != 9 {
 		t.Fatalf("extended = %+v", out)
 	}
@@ -182,16 +182,65 @@ func TestExtendToEdges(t *testing.T) {
 
 	// dashboard edges are never extended to, and an empty period stays empty
 	open := perfPeriod{Start: ts("2026-05-01T00:00:00Z"), End: ts("2026-06-10T00:00:00Z")}
-	if out := extendToEdges(points, open); len(out) != 2 {
+	if out := extendToEdges(points, open, 30*24*time.Hour); len(out) != 2 {
 		t.Errorf("dashboard edges extended: %+v", out)
 	}
-	if out := extendToEdges(nil, mid); len(out) != 0 {
+	if out := extendToEdges(nil, mid, time.Hour); len(out) != 0 {
 		t.Errorf("empty period got points: %+v", out)
 	}
 	// a sample already on the edge isn't repeated
 	onEdge := []perfPoint{{t: c1, v: 1}}
-	if out := extendToEdges(onEdge, perfPeriod{Start: c1, End: c2, StartSet: true, EndIsExclusive: true}); len(out) != 1 {
+	if out := extendToEdges(onEdge, perfPeriod{Start: c1, End: c2, StartSet: true, EndIsExclusive: true}, time.Hour); len(out) != 1 {
 		t.Errorf("sample on the start edge repeated: %+v", out)
+	}
+}
+
+func TestExtendToEdgesOnlyClosesTheIntervalGap(t *testing.T) {
+	cut := ts("2026-05-17T00:30:00Z")
+	before := perfPeriod{Start: ts("2026-05-10T00:00:00Z"), End: cut, EndSet: true, EndIsExclusive: true}
+	after := perfPeriod{Start: cut, End: ts("2026-05-24T00:00:00Z"), StartSet: true}
+
+	// hourly: the last bucket starts 30 minutes before the cut, inside one hour: extended
+	hourly := []perfPoint{{t: ts("2026-05-16T23:00:00Z"), v: 1}, {t: ts("2026-05-17T00:00:00Z"), v: 2}}
+	if out := extendToEdges(hourly, before, time.Hour); len(out) != 3 {
+		t.Errorf("hourly within one bucket not extended: %+v", out)
+	}
+	// hourly: the server stopped reporting 5 hours before the cut: left alone
+	stopped := []perfPoint{{t: ts("2026-05-16T18:00:00Z"), v: 1}, {t: ts("2026-05-16T19:00:00Z"), v: 2}}
+	if out := extendToEdges(stopped, before, time.Hour); len(out) != 2 {
+		t.Errorf("a 5-hour hole was bridged: %+v", out)
+	}
+	// daily: up to a day either side is the interval, not a hole
+	daily := []perfPoint{{t: ts("2026-05-17T14:00:00Z"), v: 3}}
+	if out := extendToEdges(daily, after, 24*time.Hour); len(out) != 2 || !out[0].t.Equal(cut) {
+		t.Errorf("daily within one bucket not extended: %+v", out)
+	}
+
+	// raw, 5-minute samples: the first sample 3 minutes after the cut is extended back to it...
+	raw := []perfPoint{{t: cut.Add(3 * time.Minute), v: 4}, {t: cut.Add(8 * time.Minute), v: 5}}
+	if out := extendToEdges(raw, after, 0); len(out) != 3 {
+		t.Errorf("raw within one interval not extended: %+v", out)
+	}
+	// ...but not one 53 minutes after it (a real hole in 5-minute data)
+	late := []perfPoint{{t: cut.Add(53 * time.Minute), v: 4}, {t: cut.Add(58 * time.Minute), v: 5}}
+	if out := extendToEdges(late, after, 0); len(out) != 2 {
+		t.Errorf("raw 53-minute hole bridged: %+v", out)
+	}
+	// raw with a slower rule (15-minute samples): its own spacing is the interval
+	slow := []perfPoint{{t: cut.Add(-40 * time.Minute), v: 1}, {t: cut.Add(-25 * time.Minute), v: 2}, {t: cut.Add(-10 * time.Minute), v: 3}}
+	if out := extendToEdges(slow, before, 0); len(out) != 4 {
+		t.Errorf("raw 10 minutes from the cut with 15-minute spacing not extended: %+v", out)
+	}
+	slowGap := []perfPoint{{t: cut.Add(-50 * time.Minute), v: 1}, {t: cut.Add(-35 * time.Minute), v: 2}, {t: cut.Add(-20 * time.Minute), v: 3}}
+	if out := extendToEdges(slowGap, before, 0); len(out) != 3 {
+		t.Errorf("raw 20 minutes from the cut with 15-minute spacing extended: %+v", out)
+	}
+	// raw, a single sample: the nominal raw interval applies
+	if out := extendToEdges([]perfPoint{{t: cut.Add(-4 * time.Minute), v: 1}}, before, 0); len(out) != 2 {
+		t.Errorf("single raw sample 4 minutes from the cut not extended: %+v", out)
+	}
+	if out := extendToEdges([]perfPoint{{t: cut.Add(-40 * time.Minute), v: 1}}, before, 0); len(out) != 1 {
+		t.Errorf("single raw sample 40 minutes from the cut extended: %+v", out)
 	}
 }
 
@@ -218,7 +267,7 @@ func TestPerfFramesForPeriods(t *testing.T) {
 	r := perfRange{From: ts("2026-05-16T00:00:00Z"), To: ts("2026-05-18T00:00:00Z")}
 	periods := buildPeriods(r, []time.Time{c1}, []string{"Before", "After"})
 
-	frames, _, _ := perfFramesForPeriods(series, counters, entities, "", false, periods, true, false)
+	frames, _, _ := perfFramesForPeriods(series, counters, entities, "", false, periods, true, false, time.Hour)
 	if len(frames) != 2 {
 		t.Fatalf("got %d frames, want 2 (one per period)", len(frames))
 	}
@@ -235,17 +284,17 @@ func TestPerfFramesForPeriods(t *testing.T) {
 		t.Errorf("first point of Before = %v, want 1 (points sorted by time)", v)
 	}
 
-	frames, _, _ = perfFramesForPeriods(series, counters, entities, "{{host}} ({{period}})", false, periods, true, false)
+	frames, _, _ = perfFramesForPeriods(series, counters, entities, "{{host}} ({{period}})", false, periods, true, false, time.Hour)
 	if got := frames[1].Fields[1].Config.DisplayNameFromDS; got != "SRV1.example.test (After)" {
 		t.Errorf("{{period}} legend = %q", got)
 	}
-	frames, _, _ = perfFramesForPeriods(series, counters, entities, "{{host}}", false, periods, true, false)
+	frames, _, _ = perfFramesForPeriods(series, counters, entities, "{{host}}", false, periods, true, false, time.Hour)
 	if got := frames[1].Fields[1].Config.DisplayNameFromDS; got != "SRV1.example.test · After" {
 		t.Errorf("legend without {{period}} = %q, want the period appended", got)
 	}
 
 	// extended: each period reaches the split time with its own values
-	frames, _, _ = perfFramesForPeriods(series, counters, entities, "", false, periods, true, true)
+	frames, _, _ = perfFramesForPeriods(series, counters, entities, "", false, periods, true, true, time.Hour)
 	before, after := frames[0], frames[1]
 	if before.Fields[0].Len() != 3 || after.Fields[0].Len() != 2 {
 		t.Fatalf("extended rows = %d / %d, want 3 / 2", before.Fields[0].Len(), after.Fields[0].Len())
@@ -263,7 +312,7 @@ func TestPerfFramesForPeriods(t *testing.T) {
 	// a window without a split: extend reaches the window's end, not past it, and adds no period label
 	win := buildPeriods(perfRange{From: r.From, To: c1, ToSet: true}, nil, nil)
 	before3 := map[perfSeriesKey][]perfPoint{{counterRowID: 1, entityRowID: 10}: {{t: ts("2026-05-16T23:00:00Z"), v: 1}, {t: ts("2026-05-17T00:00:00Z"), v: 2}}}
-	frames, _, _ = perfFramesForPeriods(before3, counters, entities, "", false, win, false, true)
+	frames, _, _ = perfFramesForPeriods(before3, counters, entities, "", false, win, false, true, time.Hour)
 	if len(frames) != 1 || frames[0].Fields[0].Len() != 3 {
 		t.Fatalf("window + extend: %d frames", len(frames))
 	}
@@ -278,7 +327,7 @@ func TestPerfFramesForPeriods(t *testing.T) {
 	}
 
 	// no periods: identical to perfFrames, no period label
-	plain, _, _ := perfFramesForPeriods(series, counters, entities, "", false, nil, false, false)
+	plain, _, _ := perfFramesForPeriods(series, counters, entities, "", false, nil, false, false, time.Hour)
 	old, _, _ := perfFrames(series, counters, entities, "", false)
 	if len(plain) != 1 || len(old) != 1 || plain[0].Fields[1].Config.DisplayNameFromDS != old[0].Fields[1].Config.DisplayNameFromDS {
 		t.Errorf("unsplit frames differ from perfFrames")

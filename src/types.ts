@@ -129,7 +129,8 @@ export interface MyQuery extends DataQuery {
   splitAt?: string;
   periodNames?: string;
   // Draws each window or period edge to edge with its own nearest sample, so
-  // adjacent periods meet instead of leaving a gap one data interval wide.
+  // adjacent periods meet instead of leaving a gap one data interval wide
+  // (only that gap: a sample further than one interval from the edge is left).
   extendToEdges?: boolean;
   // Ignores class/group/instances entirely and returns every alert in the
   // time range (still subject to severity/resolution state filters below).

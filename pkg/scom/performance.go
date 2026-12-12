@@ -481,7 +481,11 @@ func QueryPerformance(ctx context.Context, db *DB, q PerformanceQuery) ([]*data.
 	}
 	metaDuration := time.Since(metaStarted)
 
-	frames, firstTS, lastTS := perfFramesForPeriods(series, counters, entities, q.LegendFormat, q.FilterableValue, periods, len(q.SplitAt) > 0, q.ExtendToEdges)
+	var bucket time.Duration // raw: extendToEdges uses each series' own spacing
+	if choice.Aggregation != AggregationRaw {
+		bucket = grainWidth(choice.Aggregation, retention[choice.Aggregation])
+	}
+	frames, firstTS, lastTS := perfFramesForPeriods(series, counters, entities, q.LegendFormat, q.FilterableValue, periods, len(q.SplitAt) > 0, q.ExtendToEdges, bucket)
 
 	// Routine queries log at debug level. A fallback or a range that predates
 	// retention logs at info, since that's what someone investigating missing
@@ -610,7 +614,7 @@ func sortedKeys(set map[int64]bool) []int64 {
 // with each series' points in time order as the timeseries-multi contract
 // requires. It also returns the first and last sample time, for logging.
 func perfFrames(series map[perfSeriesKey][]perfPoint, counters map[int64]perfCounterMeta, entities map[int64]perfEntityMeta, legendFormat string, filterableValue bool) ([]*data.Frame, time.Time, time.Time) {
-	return perfFramesForPeriods(series, counters, entities, legendFormat, filterableValue, nil, false, false)
+	return perfFramesForPeriods(series, counters, entities, legendFormat, filterableValue, nil, false, false, 0)
 }
 
 // perfFramesForPeriods is perfFrames with periods (see perfwindow.go). With
@@ -618,9 +622,10 @@ func perfFrames(series map[perfSeriesKey][]perfPoint, counters map[int64]perfCou
 // non-empty period, with a "period" label and the period in the legend
 // (seriesLabelForPeriod), ordered by period first so a period's position, and
 // the colour Grafana gives it by position, is the same in every panel. With
-// extend set, each window or period is drawn edge to edge (extendToEdges).
-// Without periods it is exactly perfFrames.
-func perfFramesForPeriods(series map[perfSeriesKey][]perfPoint, counters map[int64]perfCounterMeta, entities map[int64]perfEntityMeta, legendFormat string, filterableValue bool, periods []perfPeriod, split, extend bool) ([]*data.Frame, time.Time, time.Time) {
+// extend set, each window or period is drawn edge to edge (extendToEdges;
+// bucket is the grain's width, 0 for raw). Without periods it is exactly
+// perfFrames.
+func perfFramesForPeriods(series map[perfSeriesKey][]perfPoint, counters map[int64]perfCounterMeta, entities map[int64]perfEntityMeta, legendFormat string, filterableValue bool, periods []perfPeriod, split, extend bool, bucket time.Duration) ([]*data.Frame, time.Time, time.Time) {
 	type built struct {
 		key    perfSeriesKey
 		period int
@@ -656,7 +661,7 @@ func perfFramesForPeriods(series map[perfSeriesKey][]perfPoint, counters map[int
 				period = periods[i].Name
 			}
 			if extend {
-				part = extendToEdges(part, periods[i])
+				part = extendToEdges(part, periods[i], bucket)
 			}
 			labels := seriesLabels(counterID, e.guid, c.object, c.counter, c.instance, e.name, e.host)
 			if split {
