@@ -6,6 +6,7 @@ import { HealthMode, MyDataSourceOptions, MyQuery, ResourceRef } from '../types'
 import { ClassGroupPicker } from './ClassGroupPicker';
 import { InstancePicker } from './InstancePicker';
 import { CounterPicker } from './CounterPicker';
+import { TimeWindowFields } from './TimeWindowFields';
 import { PropertyPicker } from './PropertyPicker';
 import { AlertFilters } from './AlertFilters';
 
@@ -103,6 +104,22 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
             onStatisticChange={(statistic) => updateAndRun({ statistic })}
             onLegendFormatChange={(legendFormat) => update({ legendFormat })}
             onFilterableValueChange={(filterableValue) => updateAndRun({ filterableValue })}
+            onRunQuery={onRunQuery}
+          />
+        )}
+
+        {query.queryType === 'performance' && (
+          <TimeWindowFields
+            timeFrom={query.timeFrom}
+            timeTo={query.timeTo}
+            splitAt={query.splitAt}
+            periodNames={query.periodNames}
+            extendToEdges={query.extendToEdges}
+            onTimeFromChange={(timeFrom) => update({ timeFrom })}
+            onTimeToChange={(timeTo) => update({ timeTo })}
+            onSplitAtChange={(splitAt) => update({ splitAt })}
+            onPeriodNamesChange={(periodNames) => update({ periodNames })}
+            onExtendToEdgesChange={(extendToEdges) => updateAndRun({ extendToEdges })}
             onRunQuery={onRunQuery}
           />
         )}

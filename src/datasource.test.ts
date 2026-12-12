@@ -54,6 +54,35 @@ describe('DataSource', () => {
       expect(result.legendFormat).toBe('{{counter}} on web');
     });
 
+    it('interpolates the time window and split fields', () => {
+      Object.assign(mockVariables, {
+        cutover: '1778977800000',
+        cutover2: '1780187400000',
+        cuts: ['1778977800000', '1780187400000'],
+        names: ['Before', 'After'],
+      });
+      const query: MyQuery = {
+        refId: 'A',
+        queryType: 'performance',
+        timeFrom: '${cutover}',
+        timeTo: '$cutover2',
+        splitAt: '$cutover,${cutover2}',
+        periodNames: 'Old,$names',
+      };
+      const result = ds.applyTemplateVariables(query, {});
+      expect(result.timeFrom).toBe('1778977800000');
+      expect(result.timeTo).toBe('1780187400000');
+      expect(result.splitAt).toBe('1778977800000,1780187400000');
+      expect(result.periodNames).toBe('Old,Before,After');
+      // a multi-value variable: a single time takes the first value, a list takes them all
+      expect(ds.applyTemplateVariables({ ...query, timeFrom: '$cuts', splitAt: '$cuts' }, {})).toMatchObject({
+        timeFrom: '1778977800000',
+        splitAt: '1778977800000,1780187400000',
+      });
+      // an unknown variable is left as written, for the backend to name
+      expect(ds.applyTemplateVariables({ ...query, timeTo: '$nope' }, {}).timeTo).toBe('$nope');
+    });
+
     it('leaves a query without variables unchanged', () => {
       const query: MyQuery = {
         refId: 'A',
@@ -78,6 +107,21 @@ describe('DataSource', () => {
         statistic: 'max',
       });
       expect(text).toBe('Performance: Processor / % Processor Time · class Windows Computer · Hourly max');
+    });
+
+    it('mentions a time window and split', () => {
+      const text = ds.getQueryDisplayText({
+        refId: 'A',
+        queryType: 'performance',
+        object: { value: 'Processor', label: 'Processor' },
+        counterName: { value: '% Processor Time', label: '% Processor Time' },
+        aggregation: 'auto',
+        timeFrom: '$cutover',
+        splitAt: '$cutover2',
+      });
+      expect(text).toBe(
+        'Performance: Processor / % Processor Time · Auto · window $cutover to end · split at $cutover2'
+      );
     });
 
     it('summarises an alerts query', () => {

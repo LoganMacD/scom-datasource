@@ -32,6 +32,21 @@ const ALERT_TIME_LABELS: Record<string, string> = {
   ignore: 'any time',
 };
 
+// How a variable's value is written into the time window and split fields: a
+// single time takes a multi-value variable's first value, a list joins them
+// with commas (Grafana's own "csv" format, written out so it behaves the same
+// everywhere).
+const firstValue = (v: string | string[]) => (Array.isArray(v) ? String(v[0] ?? '') : String(v));
+const commaList = (v: string | string[]) => (Array.isArray(v) ? v.join(',') : String(v));
+
+function interpolateText(
+  value: string | undefined,
+  scopedVars: ScopedVars,
+  format: (v: string | string[]) => string
+): string | undefined {
+  return value ? getTemplateSrv().replace(value, scopedVars, format) : value;
+}
+
 function refLabels(refs?: ResourceRef[]): string {
   return (refs ?? []).map((r) => r.label || r.value).join(', ');
 }
@@ -60,6 +75,10 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
       counterName: interpolateRef(query.counterName, scopedVars),
       counters: interpolateRefs(query.counters, scopedVars),
       legendFormat: query.legendFormat ? getTemplateSrv().replace(query.legendFormat, scopedVars) : query.legendFormat,
+      timeFrom: interpolateText(query.timeFrom, scopedVars, firstValue),
+      timeTo: interpolateText(query.timeTo, scopedVars, firstValue),
+      splitAt: interpolateText(query.splitAt, scopedVars, commaList),
+      periodNames: interpolateText(query.periodNames, scopedVars, commaList),
     };
   }
 
@@ -113,6 +132,12 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
         parts.push(`Performance: ${counter || 'no counter'}${instances}`, scope);
         const aggregation = AGGREGATION_LABELS[query.aggregation ?? 'raw'] ?? query.aggregation ?? '';
         parts.push(query.statistic && query.statistic !== 'average' ? `${aggregation} ${query.statistic}` : aggregation);
+        if (query.timeFrom || query.timeTo) {
+          parts.push(`window ${query.timeFrom || 'start'} to ${query.timeTo || 'end'}`);
+        }
+        if (query.splitAt) {
+          parts.push(`split at ${query.splitAt}`);
+        }
         break;
       }
       case 'alerts': {
