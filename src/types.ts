@@ -155,6 +155,12 @@ export interface SCOMVariableQuery extends DataQuery {
   type?: VariableQueryType;
   class?: ResourceRef;
   group?: ResourceRef;
+  // Instances only: add each instance's path to its text, "C: (server01)",
+  // since many share a name and a variable dropdown shows text only. Unset
+  // (every variable saved before this option) keeps the plain name, because
+  // text can be in panel titles (${var:text}) and regex filters. New variables
+  // turn it on (VariableQueryEditor).
+  showPath?: boolean;
 }
 
 // Severity is a fixed 3-value SCOM enum, unlike resolution state (see

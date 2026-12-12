@@ -8,6 +8,7 @@ import {
 import { DataSourceWithBackend, getTemplateSrv } from '@grafana/runtime';
 
 import { annotationSupport } from './annotations';
+import { qualifiedName } from './instanceLabels';
 import { interpolateRef, interpolateRefs, interpolateValue, interpolateValues } from './templating';
 import {
   ALERT_SEVERITY_OPTIONS,
@@ -153,7 +154,8 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
       return [];
     }
     const results = await this.getResource<ResourceOption[]>('variable-values', { type, classId, groupId });
-    return results.map((r) => ({ text: r.label, value: r.value }));
+    const showPath = type === 'instances' && query.showPath === true;
+    return results.map((r) => ({ text: showPath ? qualifiedName(r.label, r.description) : r.label, value: r.value }));
   }
 
   // The picker lookups below may be scoped by a dashboard variable, so the

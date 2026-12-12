@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { QueryEditorProps, SelectableValue } from '@grafana/data';
-import { InlineField, RadioButtonGroup, Stack } from '@grafana/ui';
+import { InlineField, InlineSwitch, RadioButtonGroup, Stack } from '@grafana/ui';
 import type { DataSource } from '../datasource';
 import { MyDataSourceOptions, MyQuery, SCOMVariableQuery, VariableQueryType } from '../types';
 import { ClassGroupPicker } from './ClassGroupPicker';
@@ -24,7 +24,14 @@ export function VariableQueryEditor({ query, onChange, datasource }: Props) {
   const type = current.type ?? 'instances';
   const [scope, setScope] = useState<'class' | 'group'>(current.group ? 'group' : 'class');
 
-  const update = (patch: Partial<SCOMVariableQuery>) => onChange({ ...current, type, ...patch });
+  // A saved instances variable always has a class or group, so one with
+  // neither and no showPath yet is new: it gets the path in its text by
+  // default, while variables saved before the option keep their plain names.
+  // Every edit pins the value, so clearing an old variable's class (which
+  // would make it look new) can't switch the path on later.
+  const isNew = !current.class && !current.group && current.showPath === undefined;
+  const update = (patch: Partial<SCOMVariableQuery>) =>
+    onChange({ ...current, type, showPath: current.showPath ?? isNew, ...patch });
 
   return (
     <Stack direction="column" gap={0.5}>
@@ -45,6 +52,22 @@ export function VariableQueryEditor({ query, onChange, datasource }: Props) {
             update(scope === 'class' ? { class: value, group: undefined } : { group: value, class: undefined })
           }
         />
+      )}
+      {type === 'instances' && (
+        <InlineField
+          label="Show path"
+          labelWidth={14}
+          tooltip={
+            'Adds each instance\'s path to its text, e.g. "C: (server01.example.test)", so instances that share a name ' +
+            "(every computer's C: disk) can be told apart. The value stays the SCOM id."
+          }
+        >
+          <InlineSwitch
+            value={current.showPath === true}
+            onChange={(e) => update({ showPath: e.currentTarget.checked })}
+            aria-label="Show path"
+          />
+        </InlineField>
       )}
     </Stack>
   );

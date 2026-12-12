@@ -194,13 +194,24 @@ ORDER BY x.DisplayName, x.BaseManagedEntityId`, limit, joins), args
 }
 
 // ListInstances returns up to variableValuesLimit instances in a class/group
-// scope, for a dashboard variable.
+// scope, for a dashboard variable. Each option's description is its qualifier
+// (see entityQualifierSQL); the variable adds it to its text when asked to
+// (SCOMVariableQuery.showPath), since a variable dropdown shows text only.
 func ListInstances(ctx context.Context, db *sql.DB, classID, groupID string) ([]Option, error) {
 	if classID == "" && groupID == "" {
 		return []Option{}, nil
 	}
-	query, args := topScopeInstancesQuery(classID, groupID, variableValuesLimit)
-	return runOptionsQuery(ctx, db, query, args)
+	query, args := listInstancesQuery(classID, groupID, variableValuesLimit)
+	return runDescribedOptionsQuery(ctx, db, query, args)
+}
+
+// listInstancesQuery lists the first limit instances in a class/group scope
+// with their qualifiers, in instanceOptionsQuery's order (name, qualifier,
+// id), so same-named instances sit together. Separate from
+// topScopeInstancesQuery, whose order decides the counter pickers' sample.
+func listInstancesQuery(classID, groupID string, limit int) (string, []any) {
+	filters, args := scopeFilters(classID, groupID)
+	return instanceOptionsQuery(limit, filters), args
 }
 
 // sampleInstanceIDs returns the first n instance ids in a class/group scope.

@@ -143,3 +143,25 @@ func TestSearchInstancesQueryEmptySearch(t *testing.T) {
 		t.Errorf("query missing the class filter\nfull query:\n%s", query)
 	}
 }
+
+// Dashboard variable values carry each instance's qualifier and sort same
+// names by it; the counter pickers' sample query is left as it was.
+func TestListInstancesQuery(t *testing.T) {
+	query, args := listInstancesQuery("", "group-1", variableValuesLimit)
+	for _, want := range []string{
+		"SELECT TOP (10000) CONVERT(varchar(64), bme.BaseManagedEntityId) AS Id, bme.DisplayName, q.Qualifier",
+		"CROSS APPLY (SELECT " + entityQualifierSQL("bme") + " AS Qualifier) q",
+		"rel.SourceEntityId = @groupId",
+		"ORDER BY bme.DisplayName, q.Qualifier, bme.BaseManagedEntityId",
+	} {
+		if !strings.Contains(query, want) {
+			t.Errorf("query missing %q\nfull query:\n%s", want, query)
+		}
+	}
+	if len(args) != 1 {
+		t.Errorf("got %d args, want 1", len(args))
+	}
+	if sample, _ := topScopeInstancesQuery("", "group-1", CounterPickerSampleSize); strings.Contains(sample, "Qualifier") {
+		t.Errorf("the counter pickers' sample query should not change\nfull query:\n%s", sample)
+	}
+}

@@ -66,6 +66,41 @@ describe('DataSource', () => {
     });
   });
 
+  describe('metricFindQuery', () => {
+    const disks = [
+      { value: 'id-1', label: 'C:', description: 'server01.example.test' },
+      { value: 'id-2', label: 'C:', description: 'server02.example.test' },
+      { value: 'id-3', label: 'server03.example.test' },
+    ];
+
+    it('adds each instance path to its text when showPath is on', async () => {
+      jest.spyOn(ds, 'getResource').mockResolvedValueOnce(disks);
+      const values = await ds.metricFindQuery({
+        refId: 'V',
+        type: 'instances',
+        class: { value: 'c', label: 'c' },
+        showPath: true,
+      });
+      expect(values).toEqual([
+        { text: 'C: (server01.example.test)', value: 'id-1' },
+        { text: 'C: (server02.example.test)', value: 'id-2' },
+        { text: 'server03.example.test', value: 'id-3' },
+      ]);
+    });
+
+    it('keeps plain names for a variable saved without showPath', async () => {
+      jest.spyOn(ds, 'getResource').mockResolvedValueOnce(disks);
+      const values = await ds.metricFindQuery({ refId: 'V', type: 'instances', class: { value: 'c', label: 'c' } });
+      expect(values.map((v) => v.text)).toEqual(['C:', 'C:', 'server03.example.test']);
+    });
+
+    it('ignores showPath for classes and groups', async () => {
+      jest.spyOn(ds, 'getResource').mockResolvedValueOnce([{ value: 'g', label: 'Group', description: 'Some.Type' }]);
+      const values = await ds.metricFindQuery({ refId: 'V', type: 'groups', showPath: true });
+      expect(values).toEqual([{ text: 'Group', value: 'g' }]);
+    });
+  });
+
   describe('getQueryDisplayText', () => {
     it('summarises a performance query', () => {
       const text = ds.getQueryDisplayText({
