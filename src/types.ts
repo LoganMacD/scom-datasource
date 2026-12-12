@@ -114,6 +114,23 @@ export interface MyQuery extends DataQuery {
   // every series so "Filter data by values" can target it — see
   // filterableValueField in pkg/scom/performance.go. Off by default.
   filterableValue?: boolean;
+  // Native before/after comparisons for performance queries (see
+  // pkg/scom/perfwindow.go). Each takes dashboard variables. Times are epoch
+  // milliseconds (what a variable holding a time usually carries) or ISO 8601
+  // with a time zone; blank (and any query saved before these existed) keeps
+  // the whole dashboard range and one series per counter.
+  // timeFrom/timeTo: this query reads only this part of the dashboard's range
+  // (To is exclusive), e.g. server A until $cutover and server B from it.
+  timeFrom?: string;
+  timeTo?: string;
+  // splitAt: comma-separated times, ascending, e.g. "$cutover,$cutover2". Each
+  // series is cut into periods there, named by periodNames (comma-separated,
+  // one more name than times; missing ones become "Period N").
+  splitAt?: string;
+  periodNames?: string;
+  // Draws each window or period edge to edge with its own nearest sample, so
+  // adjacent periods meet instead of leaving a gap one data interval wide.
+  extendToEdges?: boolean;
   // Ignores class/group/instances entirely and returns every alert in the
   // time range (still subject to severity/resolution state filters below).
   allAlerts?: boolean;
