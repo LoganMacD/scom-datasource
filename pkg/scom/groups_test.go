@@ -10,7 +10,9 @@ func TestGroupListQuery(t *testing.T) {
 		"FROM dbo.BaseManagedEntity bme",
 		"INNER JOIN dbo.DerivedManagedTypes dmt ON bme.BaseManagedTypeId = dmt.DerivedTypeId",
 		"INNER JOIN dbo.ManagedType mt ON dmt.BaseTypeId = mt.ManagedTypeId",
-		"mt.TypeName = 'Microsoft.SystemCenter.InstanceGroup'",
+		// Computer groups and many management pack groups don't derive from
+		// Microsoft.SystemCenter.InstanceGroup, so the list starts at System.Group.
+		"mt.TypeName = 'System.Group'",
 		"bme.IsDeleted = 0",
 		"ORDER BY bme.DisplayName",
 	}
