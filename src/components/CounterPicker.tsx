@@ -193,7 +193,7 @@ export function CounterPicker({
         label="Legend"
         labelWidth={14}
         grow
-        tooltip="Customize the series legend. Available macros: {{object}}, {{counter}}, {{instance}}, {{entity}}, {{host}}. {{entity}} is the object the counter was collected against (e.g. a Processor Information instance); {{host}} is that object's top-level hosting entity (typically the computer). Dashboard variables work too. Leave blank for the default: Object - Counter [Instance] (Entity)."
+        tooltip="Customize the series legend. Available macros: {{object}}, {{counter}}, {{instance}}, {{entity}}, {{host}}, and {{period}} with Split at. {{entity}} is the object the counter was collected against (e.g. a Processor Information instance); {{host}} is that object's top-level hosting entity (typically the computer). Dashboard variables work too. Leave blank for the default: Object - Counter [Instance] (Entity)."
       >
         <Input
           value={legendFormat ?? ''}

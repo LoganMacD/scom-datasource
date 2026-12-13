@@ -127,6 +127,14 @@ const (
 // There's no ORDER BY: sorting every row on the server needs a large memory
 // grant, and QueryPerformance sorts each series itself.
 func buildPerformanceQuery(counterIDs []int64, object, counterName string, entityIDs []string, agg Aggregation, stat Statistic, from, to time.Time) (string, []any, error) {
+	return buildPerformanceQueryRange(counterIDs, object, counterName, entityIDs, agg, stat, from, to, false)
+}
+
+// buildPerformanceQueryRange is buildPerformanceQuery with a choice of end:
+// toExclusive reads up to but not including to. A query's time window (see
+// perfwindow.go) ends exclusively, so two queries sharing a boundary never
+// both return the sample at it; the dashboard's own end stays inclusive.
+func buildPerformanceQueryRange(counterIDs []int64, object, counterName string, entityIDs []string, agg Aggregation, stat Statistic, from, to time.Time, toExclusive bool) (string, []any, error) {
 	table, _, err := aggregationTable(agg)
 	if err != nil {
 		return "", nil, err
@@ -160,7 +168,11 @@ WHERE pr.ObjectName = @object AND pr.CounterName = @counterName;
 		args = append(args, sql.Named("object", object), sql.Named("counterName", counterName))
 	}
 
-	where = append(where, "p.DateTime >= @from AND p.DateTime <= @to")
+	if toExclusive {
+		where = append(where, "p.DateTime >= @from AND p.DateTime < @to")
+	} else {
+		where = append(where, "p.DateTime >= @from AND p.DateTime <= @to")
+	}
 
 	if len(entityIDs) > 0 {
 		scopeSQL, scopeArgs := idScopeTempTable(performanceEntityScopeTempTable, entityIDs)
@@ -256,6 +268,20 @@ func seriesLabel(legendFormat, objectName, counterName, instanceName, entityName
 	return replacer.Replace(legendFormat)
 }
 
+// seriesLabelForPeriod is seriesLabel for one period of a split series (see
+// perfwindow.go). The legend gets {{period}} as a macro; a legend that
+// doesn't use it, including the default, has the period appended, so the
+// periods of one series never share a legend.
+func seriesLabelForPeriod(legendFormat, period, objectName, counterName, instanceName, entityName, hostName string) string {
+	if period == "" {
+		return seriesLabel(strings.ReplaceAll(legendFormat, "{{period}}", ""), objectName, counterName, instanceName, entityName, hostName)
+	}
+	if strings.Contains(legendFormat, "{{period}}") {
+		return seriesLabel(strings.ReplaceAll(legendFormat, "{{period}}", period), objectName, counterName, instanceName, entityName, hostName)
+	}
+	return seriesLabel(legendFormat, objectName, counterName, instanceName, entityName, hostName) + " · " + period
+}
+
 // seriesLabels builds the dimensional labels carried on a performance series'
 // value field. seriesLabel flattens these same facts into one rendered string
 // for the legend, which is display only — nothing downstream can take it
@@ -349,8 +375,22 @@ type PerformanceQuery struct {
 	LegendFormat string
 	// FilterableValue adds filterableValueField to every frame.
 	FilterableValue bool
-	From, To        time.Time
-	Budget          PointBudget
+	// From and To are the dashboard's time range. The grain is always chosen
+	// from it (so every query of a panel reads the same grain), even when a
+	// window narrows what this query reads.
+	From, To time.Time
+	Budget   PointBudget
+	// Window narrows the range this query reads (see perfwindow.go); the
+	// Set flags say which edges it sets. Unset reads the whole dashboard range.
+	WindowFrom, WindowTo       time.Time
+	WindowFromSet, WindowToSet bool
+	// SplitAt cuts every series into periods at these times (ascending), named
+	// by PeriodNames (one more name than times). Empty means no split.
+	SplitAt     []time.Time
+	PeriodNames []string
+	// ExtendToEdges draws each window or period edge to edge — see
+	// extendToEdges.
+	ExtendToEdges bool
 }
 
 // perfSeriesKey identifies one series: a rule instance on one entity.
@@ -408,7 +448,16 @@ func QueryPerformance(ctx context.Context, db *DB, q PerformanceQuery) ([]*data.
 	retentionDuration := time.Since(started)
 	choice := choosePerfGrain(q.Aggregation, retention, retentionErr, q.From, q.To, time.Now().UTC(), q.Budget)
 
-	query, args, err := buildPerformanceQuery(q.CounterIDs, q.Object, q.CounterName, q.EntityIDs, choice.Aggregation, q.Statistic, q.From, q.To)
+	rng, overlaps := windowRange(q.From, q.To, q.WindowFrom, q.WindowTo, q.WindowFromSet, q.WindowToSet)
+	if !overlaps {
+		return []*data.Frame{noticeFrame(data.Notice{
+			Severity: data.NoticeSeverityInfo,
+			Text:     "This query's time window is outside the dashboard's time range, so it has nothing to show.",
+		})}, nil
+	}
+	periods := buildPeriods(rng, q.SplitAt, q.PeriodNames)
+
+	query, args, err := buildPerformanceQueryRange(q.CounterIDs, q.Object, q.CounterName, q.EntityIDs, choice.Aggregation, q.Statistic, rng.From, rng.To, rng.ToSet)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +481,11 @@ func QueryPerformance(ctx context.Context, db *DB, q PerformanceQuery) ([]*data.
 	}
 	metaDuration := time.Since(metaStarted)
 
-	frames, firstTS, lastTS := perfFrames(series, counters, entities, q.LegendFormat, q.FilterableValue)
+	var bucket time.Duration // raw: extendToEdges uses each series' own spacing
+	if choice.Aggregation != AggregationRaw {
+		bucket = grainWidth(choice.Aggregation, retention[choice.Aggregation])
+	}
+	frames, firstTS, lastTS := perfFramesForPeriods(series, counters, entities, q.LegendFormat, q.FilterableValue, periods, len(q.SplitAt) > 0, q.ExtendToEdges, bucket)
 
 	// Routine queries log at debug level. A fallback or a range that predates
 	// retention logs at info, since that's what someone investigating missing
@@ -452,6 +505,8 @@ func QueryPerformance(ctx context.Context, db *DB, q PerformanceQuery) ([]*data.
 		"maxDataPoints", q.Budget.MaxDataPoints, "interval", q.Budget.Interval.String(), "targetBucket", choice.Target.String(),
 		"firstSample", firstTS.UTC().Format(time.RFC3339), "lastSample", lastTS.UTC().Format(time.RFC3339),
 		"rows", rowCount, "series", len(frames), "counterIds", len(q.CounterIDs), "entityIds", len(q.EntityIDs),
+		"readFrom", rng.From.UTC().Format(time.RFC3339), "readTo", rng.To.UTC().Format(time.RFC3339), "windowFrom", q.WindowFromSet, "windowTo", q.WindowToSet,
+		"splitTimes", len(q.SplitAt), "extendToEdges", q.ExtendToEdges,
 		"retentionDuration", retentionDuration.String(), "queryDuration", queryDuration.String(),
 		"metadataDuration", metaDuration.String(), "totalDuration", time.Since(started).String(),
 	)
@@ -559,13 +614,29 @@ func sortedKeys(set map[int64]bool) []int64 {
 // with each series' points in time order as the timeseries-multi contract
 // requires. It also returns the first and last sample time, for logging.
 func perfFrames(series map[perfSeriesKey][]perfPoint, counters map[int64]perfCounterMeta, entities map[int64]perfEntityMeta, legendFormat string, filterableValue bool) ([]*data.Frame, time.Time, time.Time) {
+	return perfFramesForPeriods(series, counters, entities, legendFormat, filterableValue, nil, false, false, 0)
+}
+
+// perfFramesForPeriods is perfFrames with periods (see perfwindow.go). With
+// split set, every series is cut into the periods: one frame per series per
+// non-empty period, with a "period" label and the period in the legend
+// (seriesLabelForPeriod), ordered by period first so a period's position, and
+// the colour Grafana gives it by position, is the same in every panel. With
+// extend set, each window or period is drawn edge to edge (extendToEdges;
+// bucket is the grain's width, 0 for raw). Without periods it is exactly
+// perfFrames.
+func perfFramesForPeriods(series map[perfSeriesKey][]perfPoint, counters map[int64]perfCounterMeta, entities map[int64]perfEntityMeta, legendFormat string, filterableValue bool, periods []perfPeriod, split, extend bool, bucket time.Duration) ([]*data.Frame, time.Time, time.Time) {
 	type built struct {
 		key    perfSeriesKey
+		period int
 		label  string
 		labels data.Labels
 		points []perfPoint
 	}
-	list := make([]built, 0, len(series))
+	if len(periods) == 0 {
+		periods = []perfPeriod{{}}
+	}
+	list := make([]built, 0, len(series)*len(periods))
 	for key, points := range series {
 		counterID := strconv.FormatInt(key.counterRowID, 10)
 		c, ok := counters[key.counterRowID]
@@ -576,15 +647,38 @@ func perfFrames(series map[perfSeriesKey][]perfPoint, counters map[int64]perfCou
 		if !ok {
 			e = perfEntityMeta{name: fmt.Sprintf("entity %d", key.entityRowID)}
 		}
-		list = append(list, built{
-			key:    key,
-			label:  seriesLabel(legendFormat, c.object, c.counter, c.instance, e.name, e.host),
-			labels: seriesLabels(counterID, e.guid, c.object, c.counter, c.instance, e.name, e.host),
-			points: points,
-		})
+		sortPoints(points)
+		parts := [][]perfPoint{points}
+		if split {
+			parts = splitPoints(points, periods)
+		}
+		for i, part := range parts {
+			if len(part) == 0 {
+				continue
+			}
+			period := ""
+			if split {
+				period = periods[i].Name
+			}
+			if extend {
+				part = extendToEdges(part, periods[i], bucket)
+			}
+			labels := seriesLabels(counterID, e.guid, c.object, c.counter, c.instance, e.name, e.host)
+			if split {
+				labels["period"] = period
+			}
+			list = append(list, built{
+				key:    key,
+				period: i,
+				label:  seriesLabelForPeriod(legendFormat, period, c.object, c.counter, c.instance, e.name, e.host),
+				labels: labels,
+				points: part,
+			})
+		}
 	}
 	slices.SortFunc(list, func(a, b built) int {
 		return cmp.Or(
+			cmp.Compare(a.period, b.period),
 			strings.Compare(strings.ToLower(a.label), strings.ToLower(b.label)),
 			strings.Compare(a.label, b.label),
 			cmp.Compare(a.key.counterRowID, b.key.counterRowID),

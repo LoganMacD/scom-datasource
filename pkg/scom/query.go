@@ -63,7 +63,17 @@ type QueryModel struct {
 	// values, displayed as "value" in every frame so "Filter data by values"
 	// can target it — see filterableValueField in performance.go. False (the
 	// default, and any query saved before this field existed) omits it.
-	FilterableValue bool        `json:"filterableValue"`
+	FilterableValue bool `json:"filterableValue"`
+	// TimeFrom/TimeTo narrow a performance query to part of the dashboard's
+	// time range; SplitAt cuts its series into periods named by PeriodNames;
+	// ExtendToEdges draws each window or period edge to edge. All blank or
+	// false (any query saved before they existed) keep the whole range and
+	// one frame per series — see perfwindow.go.
+	TimeFrom        string      `json:"timeFrom"`
+	TimeTo          string      `json:"timeTo"`
+	SplitAt         string      `json:"splitAt"`
+	PeriodNames     string      `json:"periodNames"`
+	ExtendToEdges   bool        `json:"extendToEdges"`
 	AllAlerts       bool        `json:"allAlerts"`
 	Severities      []int64     `json:"severityFilter"`
 	ResolutionState []int64     `json:"resolutionStateFilter"`
@@ -169,7 +179,45 @@ func (qm QueryModel) validate() error {
 	if !validAlertTimeFilter(qm.AlertTimeFilter) {
 		return badRequestf("unsupported alert time filter: %q", qm.AlertTimeFilter)
 	}
+	if qm.QueryType == QueryTypePerformance {
+		if _, err := qm.timeWindow(); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// perfTimeOptions is a performance query's window and periods, parsed.
+type perfTimeOptions struct {
+	from, to       time.Time
+	fromSet, toSet bool
+	splits         []time.Time
+	names          []string
+}
+
+// timeWindow parses the query's time window and split options (see
+// perfwindow.go). A window that ends before it starts is a bad request.
+func (qm QueryModel) timeWindow() (perfTimeOptions, error) {
+	var o perfTimeOptions
+	var err error
+	if o.from, o.fromSet, err = parseQueryTime("Time window From", qm.TimeFrom); err != nil {
+		return o, err
+	}
+	if o.to, o.toSet, err = parseQueryTime("Time window To", qm.TimeTo); err != nil {
+		return o, err
+	}
+	if o.fromSet && o.toSet && !o.from.Before(o.to) {
+		return o, badRequestf("Time window: From (%s) must be before To (%s).", o.from.Format(time.RFC3339), o.to.Format(time.RFC3339))
+	}
+	if o.splits, err = parseSplitTimes(qm.SplitAt); err != nil {
+		return o, err
+	}
+	if len(o.splits) > 0 {
+		if o.names, err = parsePeriodNames(qm.PeriodNames, len(o.splits)+1); err != nil {
+			return o, err
+		}
+	}
+	return o, nil
 }
 
 // emptyScopeNotice explains an empty result when the chosen class, group or
@@ -301,6 +349,11 @@ func runPerformance(ctx context.Context, db *DB, qm QueryModel, classID, groupID
 		entityIDs = expanded
 	}
 
+	window, err := qm.timeWindow()
+	if err != nil {
+		return nil, err
+	}
+
 	return QueryPerformance(ctx, db, PerformanceQuery{
 		CounterIDs:      counterIDs,
 		Object:          object,
@@ -313,6 +366,13 @@ func runPerformance(ctx context.Context, db *DB, qm QueryModel, classID, groupID
 		From:            from,
 		To:              to,
 		Budget:          qm.Budget,
+		WindowFrom:      window.from,
+		WindowTo:        window.to,
+		WindowFromSet:   window.fromSet,
+		WindowToSet:     window.toSet,
+		SplitAt:         window.splits,
+		PeriodNames:     window.names,
+		ExtendToEdges:   qm.ExtendToEdges,
 	})
 }
 
