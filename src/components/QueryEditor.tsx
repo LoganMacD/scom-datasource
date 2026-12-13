@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { QueryEditorProps, SelectableValue } from '@grafana/data';
 import { Alert, InlineField, InlineSwitch, RadioButtonGroup, Stack } from '@grafana/ui';
 import type { DataSource } from '../datasource';
@@ -8,6 +8,7 @@ import { InstancePicker } from './InstancePicker';
 import { CounterPicker } from './CounterPicker';
 import { PropertyPicker } from './PropertyPicker';
 import { AlertFilters } from './AlertFilters';
+import { withQueryDefaults } from '../queryDefaults';
 
 type Props = QueryEditorProps<DataSource, MyQuery, MyDataSourceOptions>;
 
@@ -33,6 +34,15 @@ const HEALTH_MODE_OPTIONS: Array<SelectableValue<HealthMode>> = [
 
 export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) {
   const [scope, setScope] = useState<'class' | 'group'>(query.group ? 'group' : 'class');
+
+  // A query with no type is new and missed Grafana's getDefaultQuery (see
+  // withQueryDefaults); give it the defaults. Doesn't run it: nothing is
+  // picked yet.
+  useEffect(() => {
+    if (!query.queryType) {
+      onChange(withQueryDefaults(query));
+    }
+  }, [query, onChange]);
 
   // Every selection runs the query straight away, as Grafana's own editors
   // do; Grafana skips queries that aren't runnable yet (see filterQuery in
