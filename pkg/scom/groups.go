@@ -4,12 +4,14 @@ import (
 	"context"
 )
 
-// groupListQuery lists instances of Microsoft.SystemCenter.InstanceGroup and
-// its subclasses (computer groups, custom groups, etc.) via
-// dbo.DerivedManagedTypes, which expands the SCOM class hierarchy (a class is
-// trivially its own "derived type", so this also matches instances of
-// InstanceGroup itself). The list is cached and searched in memory (see
-// SearchGroups).
+// groupListQuery lists every SCOM group: instances of System.Group and its
+// subclasses, via dbo.DerivedManagedTypes, which expands the SCOM class
+// hierarchy. Console-made groups derive from
+// Microsoft.SystemCenter.InstanceGroup, but computer groups (All Windows
+// Computers) derive from Microsoft.SystemCenter.ComputerGroup, and many
+// management pack groups (MSSQL on Windows: DB Engine Group) derive from
+// System.Group directly, so only System.Group covers them all. The list is
+// cached and searched in memory (see SearchGroups).
 const groupListQuery = `
 SELECT
 	CONVERT(varchar(64), bme.BaseManagedEntityId) AS Id,
@@ -17,7 +19,7 @@ SELECT
 FROM dbo.BaseManagedEntity bme
 INNER JOIN dbo.DerivedManagedTypes dmt ON bme.BaseManagedTypeId = dmt.DerivedTypeId
 INNER JOIN dbo.ManagedType mt ON dmt.BaseTypeId = mt.ManagedTypeId
-WHERE mt.TypeName = 'Microsoft.SystemCenter.InstanceGroup'
+WHERE mt.TypeName = 'System.Group'
 	AND bme.IsDeleted = 0
 ORDER BY bme.DisplayName`
 

@@ -59,6 +59,7 @@ Newer query options (all unset = old behaviour): `statistic` (`average|min|max` 
 ## Domain rules that aren't obvious
 
 - **Scope resolution**: no instances picked means every instance in the chosen class (including subclasses, via `DerivedManagedTypes`) and/or group (`ResolveInstanceIDs`). Go through the cached `DB.InstanceScope` / `DB.ExpandedScope`, not the raw functions. Alerts with nothing scoped, or with `allAlerts`, ignore scope entirely.
+- **Groups** are every instance of `System.Group` and its subclasses (`groupListQuery`). Console-made groups derive from `Microsoft.SystemCenter.InstanceGroup`, but computer groups (All Windows Computers) derive from `Microsoft.SystemCenter.ComputerGroup` and many management pack groups (MSSQL on Windows: DB Engine Group) from `System.Group` directly. A group's scope is its direct members; subgroups aren't expanded.
 - **An empty scope returns nothing, with a notice** (`emptyScopeNotice`). It used to apply no filter and return every entity's perf data / every alert.
 - **Hosting expansion**: perf counters and alerts usually live on *hosted* children (disks, DB engines, services), not the selected object. `DB.ExpandedScope` widens the scope (a class/group resolves and expands in one batch, `ExpandScopeIDs`) before perf/alerts filter on it.
 - **`PerformanceRuleInstanceRowId` is not entity-specific.** It's keyed on (rule, instance name) and shared by every entity. Always also filter by entity on the fact row (the scope applies to explicitly picked counters too), and split series per entity.
