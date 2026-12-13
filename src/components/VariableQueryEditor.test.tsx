@@ -54,6 +54,20 @@ describe('VariableQueryEditor showPath', () => {
     expect(cleared.showPath).toBe(false);
   });
 
+  it('saves no showPath on a classes or groups variable', () => {
+    // A new variable switched to listing classes, and a classes variable
+    // switched to groups: neither lists instances, so neither gets a path.
+    const onNew = renderEditor(undefined);
+    screen.getAllByText('Classes')[0].click();
+    expect(onNew.mock.calls[0][0].type).toBe('classes');
+    expect(onNew.mock.calls[0][0]).not.toHaveProperty('showPath');
+
+    const onClasses = renderEditor({ refId: 'V', type: 'classes' });
+    screen.getAllByText('Groups')[1].click();
+    expect(onClasses.mock.calls[0][0].type).toBe('groups');
+    expect(onClasses.mock.calls[0][0]).not.toHaveProperty('showPath');
+  });
+
   it('keeps showPath off once a user has turned it off', () => {
     const onChange = renderEditor({ refId: 'V', showPath: false });
     screen.getByText('pick class').click();

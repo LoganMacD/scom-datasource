@@ -27,11 +27,17 @@ export function VariableQueryEditor({ query, onChange, datasource }: Props) {
   // A saved instances variable always has a class or group, so one with
   // neither and no showPath yet is new: it gets the path in its text by
   // default, while variables saved before the option keep their plain names.
-  // Every edit pins the value, so clearing an old variable's class (which
-  // would make it look new) can't switch the path on later.
+  // Every edit of an instances variable pins the value, so clearing an old
+  // variable's class (which would make it look new) can't switch the path on
+  // later. Classes and groups variables have no path, so they don't get one.
   const isNew = !current.class && !current.group && current.showPath === undefined;
-  const update = (patch: Partial<SCOMVariableQuery>) =>
-    onChange({ ...current, type, showPath: current.showPath ?? isNew, ...patch });
+  const update = (patch: Partial<SCOMVariableQuery>) => {
+    const next: SCOMVariableQuery = { ...current, type, ...patch };
+    if (next.type === 'instances' && next.showPath === undefined) {
+      next.showPath = isNew;
+    }
+    onChange(next);
+  };
 
   return (
     <Stack direction="column" gap={0.5}>
