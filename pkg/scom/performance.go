@@ -203,7 +203,10 @@ WHERE %s`, column, table, strings.Join(where, "\n\tAND "))
 // buildPerformanceSeriesQuery looks up the names behind the series a data
 // query returned: one result set for the rule instances (object, counter,
 // instance) and one for the managed entities (guid, display name, top-level
-// host). Both id lists go through temp tables (see intScopeTempTable).
+// host, path). Both id lists go through temp tables (see intScopeTempTable).
+// The path is the entity's qualifier, the same one the instance picker shows
+// (entityQualifierSQL): the warehouse's ManagedEntity has the same Path, Name
+// and DisplayName columns as the Operational DB's BaseManagedEntity.
 //
 // The entity name falls back to its Name, then its guid:
 // ManagedEntityDefaultName is a computed alias of the nullable DisplayName.
@@ -224,7 +227,8 @@ SELECT
 	me.ManagedEntityRowId,
 	CONVERT(varchar(64), me.ManagedEntityGuid) AS ManagedEntityGuid,
 	COALESCE(me.ManagedEntityDefaultName, me.Name, CONVERT(nvarchar(64), me.ManagedEntityGuid)) AS EntityName,
-	tme.ManagedEntityDefaultName AS HostDisplayName
+	tme.ManagedEntityDefaultName AS HostDisplayName,
+	` + entityQualifierSQL("me") + ` AS EntityPath
 FROM dbo.vManagedEntity me
 LEFT JOIN dbo.vManagedEntity tme ON tme.ManagedEntityRowId = COALESCE(me.TopLevelHostManagedEntityRowId, me.ManagedEntityRowId)
 WHERE me.ManagedEntityRowId IN (SELECT Id FROM #SeriesEntities);`
@@ -237,7 +241,9 @@ WHERE me.ManagedEntityRowId IN (SELECT Id FROM #SeriesEntities);`
 // which gets unwieldy fast (e.g. a LogicalDisk counter against a
 // long FQDN: "LogicalDisk - % Free Space [C:] (server01.contoso.example.com)").
 // legendFormat lets a query override that with its own template using the
-// {{object}}, {{counter}}, {{instance}}, {{entity}}, {{host}} macros (kept in
+// {{object}}, {{counter}}, {{instance}}, {{entity}}, {{host}} macros, plus
+// {{path}} and {{period}}, filled in before it (legendFormatFor and
+// seriesLabelForPeriod). The default and the macros are kept in
 // sync with the query editor's help text in
 // src/components/CounterPicker.tsx); instanceName substitutes as "" for a
 // counter with no instance, same as it's omitted from the default format.
@@ -409,7 +415,35 @@ type perfCounterMeta struct {
 }
 
 type perfEntityMeta struct {
-	guid, name, host string
+	guid, name, host, path string
+}
+
+// legendFormatFor is the legend template a series gets. The path is the
+// series entity's qualifier, as the instance picker shows it
+// ("server01.example.test" for a disk).
+//
+// With no custom legend, the default ends with the path: "LogicalDisk - %
+// Free Space [C:] (C:) on server01.example.test". Without it the default
+// repeats for every computer's "C:", and for Memory counters, which are
+// collected against each computer's operating system. {{host}} doesn't fix
+// every case: a database's host is its DB engine, whose display name has only
+// the server's short name. An entity with no path (a computer, which is its
+// own host) keeps the plain default.
+//
+// A custom legend gets the path as its {{path}} macro (blank for an entity
+// with no path). The path goes into the template as text; SCOM paths don't
+// contain "{{", so it can't be read as another macro.
+func legendFormatFor(legendFormat, instance, path string) string {
+	if legendFormat != "" {
+		return strings.ReplaceAll(legendFormat, "{{path}}", path)
+	}
+	if path == "" {
+		return ""
+	}
+	if instance != "" {
+		return "{{object}} - {{counter}} [{{instance}}] ({{entity}}) on " + path
+	}
+	return "{{object}} - {{counter}} ({{entity}}) on " + path
 }
 
 // QueryPerformance returns one time-series frame per (counter, managed
@@ -591,11 +625,11 @@ func loadPerfSeriesMetadata(ctx context.Context, db *sql.DB, series map[perfSeri
 	for rows.Next() {
 		var id int64
 		var guid, name string
-		var host sql.NullString
-		if err := rows.Scan(&id, &guid, &name, &host); err != nil {
+		var host, path sql.NullString
+		if err := rows.Scan(&id, &guid, &name, &host, &path); err != nil {
 			return nil, nil, err
 		}
-		entities[id] = perfEntityMeta{guid: guid, name: name, host: host.String}
+		entities[id] = perfEntityMeta{guid: guid, name: name, host: host.String, path: path.String}
 	}
 	return counters, entities, rows.Err()
 }
@@ -670,7 +704,7 @@ func perfFramesForPeriods(series map[perfSeriesKey][]perfPoint, counters map[int
 			list = append(list, built{
 				key:    key,
 				period: i,
-				label:  seriesLabelForPeriod(legendFormat, period, c.object, c.counter, c.instance, e.name, e.host),
+				label:  seriesLabelForPeriod(legendFormatFor(legendFormat, c.instance, e.path), period, c.object, c.counter, c.instance, e.name, e.host),
 				labels: labels,
 				points: part,
 			})

@@ -176,6 +176,62 @@ func TestBuildPerformanceQuery(t *testing.T) {
 	})
 }
 
+// The default legend ends with the entity's path, unless it has none; a
+// custom legend gets the path as {{path}} and is otherwise left alone.
+func TestLegendFormatFor(t *testing.T) {
+	for _, tc := range []struct{ format, instance, path, want string }{
+		{"", "C:", "server01.example.test", "{{object}} - {{counter}} [{{instance}}] ({{entity}}) on server01.example.test"},
+		{"", "", "server01.example.test.MSSQLSERVER", "{{object}} - {{counter}} ({{entity}}) on server01.example.test.MSSQLSERVER"},
+		{"", "C:", "", ""},
+		{"{{entity}} on {{host}}", "C:", "server01.example.test", "{{entity}} on {{host}}"},
+		{"{{entity}} on {{path}}", "", "server01.example.test.MSSQLSERVER", "{{entity}} on server01.example.test.MSSQLSERVER"},
+		{"{{entity}} ({{path}})", "", "", "{{entity}} ()"},
+	} {
+		if got := legendFormatFor(tc.format, tc.instance, tc.path); got != tc.want {
+			t.Errorf("legendFormatFor(%q, %q, %q) = %q, want %q", tc.format, tc.instance, tc.path, got, tc.want)
+		}
+	}
+}
+
+// Every computer's "C:" gets the same plain default legend; with paths the
+// legends differ. An entity with no path (a computer's health service, whose
+// path would only repeat its name) keeps the plain default.
+func TestPerfFramesLegendPath(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	series := map[perfSeriesKey][]perfPoint{
+		{counterRowID: 1, entityRowID: 10}: {{t0, 1}},
+		{counterRowID: 1, entityRowID: 20}: {{t0, 2}},
+		{counterRowID: 2, entityRowID: 30}: {{t0, 3}},
+	}
+	counters := map[int64]perfCounterMeta{
+		1: {object: "LogicalDisk", counter: "% Free Space", instance: "C:"},
+		2: {object: "Health Service", counter: "Send Queue % Used"},
+	}
+	entities := map[int64]perfEntityMeta{
+		10: {guid: "guid-10", name: "C:", host: "server01.example.test", path: "server01.example.test"},
+		20: {guid: "guid-20", name: "C:", host: "server02.example.test", path: "server02.example.test"},
+		30: {guid: "guid-30", name: "server03.example.test", host: "server03.example.test"},
+	}
+	frames, _, _ := perfFrames(series, counters, entities, "", false)
+	var got []string
+	for _, f := range frames {
+		got = append(got, f.Name)
+	}
+	want := []string{ // frames sort by legend
+		"Health Service - Send Queue % Used (server03.example.test)",
+		"LogicalDisk - % Free Space [C:] (C:) on server01.example.test",
+		"LogicalDisk - % Free Space [C:] (C:) on server02.example.test",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("got legends %q, want %q", got, want)
+	}
+	// A custom legend wins.
+	frames, _, _ = perfFrames(series, counters, entities, "{{entity}}", false)
+	if frames[0].Name != "C:" {
+		t.Errorf("custom legend: got %q, want C:", frames[0].Name)
+	}
+}
+
 func TestBuildPerformanceSeriesQuery(t *testing.T) {
 	query, args := buildPerformanceSeriesQuery([]int64{1, 2}, []int64{10})
 	for _, want := range []string{
@@ -189,6 +245,8 @@ func TestBuildPerformanceSeriesQuery(t *testing.T) {
 		// ManagedEntityDefaultName is a computed alias of the nullable DisplayName.
 		"COALESCE(me.ManagedEntityDefaultName, me.Name, CONVERT(nvarchar(64), me.ManagedEntityGuid))",
 		"WHERE me.ManagedEntityRowId IN (SELECT Id FROM #SeriesEntities)",
+		// The path is the same qualifier the instance picker shows.
+		entityQualifierSQL("me") + " AS EntityPath",
 	} {
 		if !strings.Contains(query, want) {
 			t.Errorf("query missing %q\nfull query:\n%s", want, query)
